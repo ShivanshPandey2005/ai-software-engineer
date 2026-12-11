@@ -5,9 +5,7 @@ import { Bot, Loader2, RotateCcw, Send, Sparkles, User } from "lucide-react";
 
 import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { ErrorBanner, MetricsBar } from "@/components/metrics-badges";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiClientError, apiClient } from "@/lib/api";
 import type { ChatHistoryMessage, InferenceMetrics } from "@/types/api";
@@ -112,10 +110,10 @@ function clearChatStore(): void {
 }
 
 const QUICK_PROMPTS = [
-  "Explain Python decorators with a practical timing example.",
-  "How do I avoid N+1 SQL queries in FastAPI with SQLAlchemy?",
-  "Implement an LRU cache using collections.OrderedDict in Python.",
-  "Compare asyncpg vs sqlite3 concurrency patterns in Python backends.",
+  "Write a Python function to parse and validate JSON safely.",
+  "How do I avoid slow N+1 SQL queries in FastAPI?",
+  "Implement an LRU Cache class in Python with O(1) lookup.",
+  "Explain async and await in JavaScript with a clear example.",
 ];
 
 export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
@@ -126,7 +124,6 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
   );
   const { turns, conversationId } = session;
   const [input, setInput] = useState("");
-  const [temperature, setTemperature] = useState<string>("0.2");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -156,7 +153,7 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
         message,
         conversation_id: conversationId,
         history,
-        temperature: Number(temperature),
+        temperature: 0.2,
         model: selectedModel || undefined,
       });
       writeChatStore({
@@ -176,7 +173,7 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
       setError(
         err instanceof ApiClientError
           ? `${err.message} (${err.code})`
-          : "Failed to communicate with FastAPI chat endpoint.",
+          : "Could not reach the backend server.",
       );
     } finally {
       setLoading(false);
@@ -189,53 +186,36 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
   };
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">AI Engineering Chat</h2>
-          <Badge variant="outline" className="text-[11px]">
-            Browser session history
-          </Badge>
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="text-xs text-muted-foreground" htmlFor="chat-temp">
-            Temp
-          </label>
-          <Select
-            id="chat-temp"
-            value={temperature}
-            onChange={(e) => setTemperature(e.target.value)}
-            disabled={loading}
-          >
-            <option value="0.0">0.0 (Deterministic)</option>
-            <option value="0.2">0.2 (Coding)</option>
-            <option value="0.5">0.5 (Balanced)</option>
-          </Select>
-          <Button variant="outline" size="sm" onClick={handleClear} disabled={loading || turns.length === 0}>
+    <div className="mx-auto flex h-full max-w-3xl flex-col">
+      {turns.length > 0 ? (
+        <div className="flex items-center justify-between pb-3">
+          <span className="text-xs text-muted-foreground">Local conversation</span>
+          <Button variant="ghost" size="sm" onClick={handleClear} disabled={loading} className="h-7 text-xs">
             <RotateCcw className="h-3.5 w-3.5" />
             New Chat
           </Button>
         </div>
-      </div>
+      ) : null}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 overflow-y-auto space-y-4 pr-1">
         {turns.length === 0 ? (
-          <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-12 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-indigo-300">
-              <Sparkles className="h-5 w-5" />
+          <div className="flex h-full flex-col items-center justify-center py-10 text-center">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/40 bg-primary/15 text-indigo-300">
+              <Sparkles className="h-6 w-6" />
             </div>
-            <h3 className="text-base font-semibold">Custom AI Software Engineer</h3>
-            <p className="mt-1 max-w-md text-xs text-muted-foreground">
-              Chat locally with fine-tuned Qwen2.5-Coder-1.5B via Ollama. Multi-turn context stays
-              in your browser and sends sequentially (`concurrency=1`) to fit 8 GB unified memory.
+            <h1 className="text-lg font-semibold tracking-tight">
+              How can I help you code today?
+            </h1>
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+              Ask any programming question, build functions, or troubleshoot errors — everything runs privately on your Mac.
             </p>
-            <div className="mt-6 grid w-full gap-2 sm:grid-cols-2">
+            <div className="mt-6 grid w-full gap-2.5 sm:grid-cols-2">
               {QUICK_PROMPTS.map((q) => (
                 <button
                   key={q}
                   type="button"
                   onClick={() => void handleSend(q)}
-                  className="rounded-lg border border-border bg-card/80 p-3 text-left text-xs text-foreground/90 transition hover:border-primary/60 hover:bg-accent cursor-pointer"
+                  className="rounded-xl border border-border bg-card/80 p-3.5 text-left text-xs leading-relaxed text-foreground/90 transition hover:border-primary/60 hover:bg-accent cursor-pointer"
                 >
                   {q}
                 </button>
@@ -246,14 +226,14 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
           turns.map((turn) => (
             <div
               key={turn.id}
-              className={`mx-auto flex max-w-4xl gap-3 rounded-lg border p-4 ${
+              className={`flex gap-3 rounded-xl border p-4 ${
                 turn.role === "user"
-                  ? "border-border/80 bg-secondary/40"
+                  ? "border-border/70 bg-secondary/40"
                   : "border-border bg-card/90"
               }`}
             >
               <div
-                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
+                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
                   turn.role === "user"
                     ? "border-border bg-background text-muted-foreground"
                     : "border-primary/40 bg-primary/15 text-indigo-300"
@@ -261,12 +241,12 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
               >
                 {turn.role === "user" ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
               </div>
-              <div className="min-w-0 flex-1 space-y-2.5">
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {turn.role === "user" ? "Developer" : "Assistant"}
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="text-[11px] font-medium text-muted-foreground">
+                  {turn.role === "user" ? "You" : "AI Engineer"}
                 </div>
                 {turn.role === "user" ? (
-                  <p className="whitespace-pre-wrap text-sm">{turn.content}</p>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed">{turn.content}</p>
                 ) : (
                   <MarkdownRenderer content={turn.content} />
                 )}
@@ -277,25 +257,23 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
         )}
 
         {loading ? (
-          <div className="mx-auto flex max-w-4xl items-center gap-2 rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-3.5 text-xs text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-            <span>Running local Ollama inference ({selectedModel || "qwen2.5-coder"})...</span>
+            <span>Thinking...</span>
           </div>
         ) : null}
 
-        <div className="mx-auto max-w-4xl">
-          <ErrorBanner message={error} />
-        </div>
+        <ErrorBanner message={error} />
         <div ref={scrollEndRef} />
       </div>
 
-      <div className="border-t border-border bg-card/60 p-3">
+      <div className="pt-3">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void handleSend();
           }}
-          className="mx-auto flex max-w-4xl gap-2"
+          className="flex gap-2 rounded-xl border border-border bg-card p-2 shadow-sm"
         >
           <Textarea
             rows={2}
@@ -307,10 +285,10 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
                 void handleSend();
               }
             }}
-            placeholder="Ask a coding question, request an implementation, or paste a snippet (Enter to send, Shift+Enter for newline)..."
-            className="min-h-[52px] resize-none font-sans"
+            placeholder="Ask anything about coding... (Enter to send, Shift+Enter for new line)"
+            className="min-h-[48px] border-0 bg-transparent px-2 py-1.5 font-sans focus-visible:ring-0"
           />
-          <Button type="submit" disabled={loading || !input.trim()} className="self-end h-[52px] px-5">
+          <Button type="submit" disabled={loading || !input.trim()} className="self-end h-10 px-4">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             Send
           </Button>

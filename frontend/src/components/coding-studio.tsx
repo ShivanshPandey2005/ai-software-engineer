@@ -5,7 +5,8 @@ import {
   BookOpenCheck,
   Bug,
   CheckCircle2,
-  Code2,
+  ChevronDown,
+  ChevronRight,
   FlaskConical,
   Loader2,
   Plus,
@@ -19,7 +20,7 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { ErrorBanner, MetricsBar } from "@/components/metrics-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -78,6 +79,7 @@ export function CodingStudio({
   selectedModel,
 }: CodingStudioProps) {
   const [temperature, setTemperature] = useState("0.0");
+  const [showOptions, setShowOptions] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,8 +89,8 @@ export function CodingStudio({
   const [requirements, setRequirements] = useState<string[]>(() => getDefaultRequirements(language));
   const [genResult, setGenResult] = useState<GenerateResponse | null>(null);
 
-  // Task options for Debug / Explain / Tests
-  const [errorMessage, setErrorMessage] = useState("Expected addition but subtraction is performed");
+  // Shared options for Debug / Explain / Tests
+  const [errorMessage, setErrorMessage] = useState("");
   const [detailLevel, setDetailLevel] = useState<DetailLevel>("medium");
   const [framework, setFramework] = useState("pytest");
 
@@ -156,7 +158,7 @@ export function CodingStudio({
       setError(
         err instanceof ApiClientError
           ? `${err.message} (${err.code})`
-          : "Coding endpoint request failed.",
+          : "Request failed. Check if the backend is running.",
       );
     } finally {
       setLoading(false);
@@ -164,16 +166,19 @@ export function CodingStudio({
   };
 
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
-    { id: "generate", label: "Generate", icon: <Wand2 className="h-3.5 w-3.5" /> },
-    { id: "debug", label: "Debug", icon: <Bug className="h-3.5 w-3.5" /> },
+    { id: "generate", label: "Write Code", icon: <Wand2 className="h-3.5 w-3.5" /> },
+    { id: "debug", label: "Fix Bugs", icon: <Bug className="h-3.5 w-3.5" /> },
     { id: "explain", label: "Explain", icon: <BookOpenCheck className="h-3.5 w-3.5" /> },
-    { id: "tests", label: "Unit Tests", icon: <FlaskConical className="h-3.5 w-3.5" /> },
+    { id: "tests", label: "Write Tests", icon: <FlaskConical className="h-3.5 w-3.5" /> },
   ];
 
+  const isDisabled = loading || (tab === "generate" ? !genPrompt.trim() : !codeInput.trim());
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-background/60 p-1">
+    <div className="space-y-4">
+      {/* Mode + Language Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -194,144 +199,185 @@ export function CodingStudio({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
-          <Select
-            value={language}
-            onChange={(e) => {
-              const nextLang = e.target.value;
-              const prevDefaults = getDefaultRequirements(language);
-              const isUntouchedDefault =
-                requirements.length === prevDefaults.length &&
-                requirements.every((item, idx) => item === prevDefaults[idx]);
-              if (isUntouchedDefault) {
-                setRequirements(getDefaultRequirements(nextLang));
-              }
-              onLanguageChange(nextLang);
-            }}
-            aria-label="Language"
-          >
-            {SUPPORTED_LANGUAGES.map((lang) => (
-              <option key={lang.value} value={lang.value}>
-                {lang.label}
-              </option>
-            ))}
-          </Select>
-          <Select value={temperature} onChange={(e) => setTemperature(e.target.value)} aria-label="Temperature">
-            <option value="0.0">Temp 0.0</option>
-            <option value="0.2">Temp 0.2</option>
-            <option value="0.5">Temp 0.5</option>
-          </Select>
-        </div>
+        <Select
+          value={language}
+          onChange={(e) => {
+            const nextLang = e.target.value;
+            const prevDefaults = getDefaultRequirements(language);
+            const isUntouchedDefault =
+              requirements.length === prevDefaults.length &&
+              requirements.every((item, idx) => item === prevDefaults[idx]);
+            if (isUntouchedDefault) {
+              setRequirements(getDefaultRequirements(nextLang));
+            }
+            onLanguageChange(nextLang);
+          }}
+          aria-label="Language"
+          className="w-40"
+        >
+          {SUPPORTED_LANGUAGES.map((lang) => (
+            <option key={lang.value} value={lang.value}>
+              {lang.label}
+            </option>
+          ))}
+        </Select>
       </div>
 
-      <div className="grid flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-2">
-        {/* Left Pane: Input & Controls */}
-        <Card className="flex flex-col">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Code2 className="h-4 w-4 text-indigo-400" />
-              {tab === "generate"
-                ? "Code Generation Spec"
-                : tab === "debug"
-                  ? "Code & Symptom Input"
-                  : tab === "explain"
-                    ? "Source Snippet to Explain"
-                    : "Target Code for Test Generation"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-1 flex-col space-y-3">
+      {/* Main 2-Pane Workspace */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Input */}
+        <Card>
+          <CardContent className="space-y-3.5 p-4">
             {tab === "generate" ? (
               <>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">Prompt</label>
+                  <label className="text-xs font-medium text-foreground">
+                    What do you want to build?
+                  </label>
                   <Textarea
-                    rows={7}
+                    rows={8}
                     value={genPrompt}
                     onChange={(e) => setGenPrompt(e.target.value)}
-                    placeholder="Describe the function, API route, query, or component you want built..."
+                    placeholder="Example: Write a Python function to merge two sorted lists..."
+                    className="font-sans text-sm"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-xs font-medium text-muted-foreground">Requirements</label>
-                  <div className="flex gap-2">
-                    <Input
-                      value={reqInput}
-                      onChange={(e) => setReqInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addRequirement();
-                        }
-                      }}
-                      placeholder="Add requirement (e.g. Handle empty list)"
-                    />
-                    <Button type="button" variant="secondary" size="sm" onClick={addRequirement}>
-                      <Plus className="h-3.5 w-3.5" /> Add
-                    </Button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {requirements.map((req, idx) => (
-                      <Badge key={`${req}-${idx}`} variant="secondary" className="gap-1 py-1">
-                        <span>{req}</span>
-                        <button
-                          type="button"
-                          onClick={() => setRequirements((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-muted-foreground hover:text-foreground cursor-pointer"
-                          aria-label={`Remove requirement ${req}`}
+
+                {/* Collapsible Advanced Options */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowOptions((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    {showOptions ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )}
+                    Extra options ({requirements.length} rules)
+                  </button>
+
+                  {showOptions ? (
+                    <div className="mt-2.5 space-y-3 rounded-lg border border-border/80 bg-background/50 p-3">
+                      <div className="space-y-2">
+                        <label className="text-xs text-muted-foreground">Rules for the code</label>
+                        <div className="flex gap-2">
+                          <Input
+                            value={reqInput}
+                            onChange={(e) => setReqInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addRequirement();
+                              }
+                            }}
+                            placeholder="Add rule (e.g. Handle empty list)"
+                          />
+                          <Button type="button" variant="secondary" size="sm" onClick={addRequirement}>
+                            <Plus className="h-3.5 w-3.5" /> Add
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {requirements.map((req, idx) => (
+                            <Badge key={`${req}-${idx}`} variant="secondary" className="gap-1 py-1">
+                              <span>{req}</span>
+                              <button
+                                type="button"
+                                onClick={() => setRequirements((prev) => prev.filter((_, i) => i !== idx))}
+                                className="text-muted-foreground hover:text-foreground cursor-pointer"
+                                aria-label={`Remove requirement ${req}`}
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">Creativity</span>
+                        <Select
+                          value={temperature}
+                          onChange={(e) => setTemperature(e.target.value)}
+                          aria-label="Temperature"
+                          className="h-8 w-40"
                         >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </Badge>
-                    ))}
-                  </div>
+                          <option value="0.0">Exact (0.0)</option>
+                          <option value="0.2">Balanced (0.2)</option>
+                          <option value="0.5">Creative (0.5)</option>
+                        </Select>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </>
             ) : (
               <>
-                <div className="space-y-1.5 flex-1 flex flex-col">
-                  <label className="text-xs font-medium text-muted-foreground">Source Code</label>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    {tab === "debug"
+                      ? "Paste code to fix"
+                      : tab === "explain"
+                        ? "Paste code to explain"
+                        : "Paste code to test"}
+                  </label>
                   <Textarea
-                    rows={12}
+                    rows={10}
                     value={codeInput}
                     onChange={(e) => onCodeInputChange(e.target.value)}
-                    className="flex-1 font-mono text-xs leading-5"
-                    placeholder="Paste code to analyze..."
+                    className="font-mono text-xs leading-5"
+                    placeholder="Paste your code here..."
                   />
                 </div>
+
                 {tab === "debug" ? (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Observed Error / Symptom (optional)
+                    <label className="text-xs text-muted-foreground">
+                      Error message (optional)
                     </label>
                     <Input
                       value={errorMessage}
                       onChange={(e) => setErrorMessage(e.target.value)}
-                      placeholder="Paste traceback or expected behavior mismatch..."
+                      placeholder="Paste compiler error or describe what went wrong..."
                     />
                   </div>
                 ) : null}
+
                 {tab === "explain" ? (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">Detail Level</span>
+                    <span className="text-xs text-muted-foreground">Explanation length</span>
                     <div className="flex gap-1">
-                      {(["low", "medium", "high"] as const).map((lvl) => (
+                      {(
+                        [
+                          { id: "low", label: "Short" },
+                          { id: "medium", label: "Normal" },
+                          { id: "high", label: "Detailed" },
+                        ] as const
+                      ).map((lvl) => (
                         <Button
-                          key={lvl}
+                          key={lvl.id}
                           type="button"
                           size="sm"
-                          variant={detailLevel === lvl ? "default" : "outline"}
-                          onClick={() => setDetailLevel(lvl)}
+                          variant={detailLevel === lvl.id ? "default" : "outline"}
+                          onClick={() => setDetailLevel(lvl.id)}
                         >
-                          {lvl}
+                          {lvl.label}
                         </Button>
                       ))}
                     </div>
                   </div>
                 ) : null}
+
                 {tab === "tests" ? (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">Test Framework</span>
-                    <Select value={framework} onChange={(e) => setFramework(e.target.value)}>
+                    <span className="text-xs text-muted-foreground">Test framework</span>
+                    <Select
+                      value={framework}
+                      onChange={(e) => setFramework(e.target.value)}
+                      aria-label="Test Framework"
+                      className="w-48"
+                    >
                       {TEST_FRAMEWORKS.map((fw) => (
                         <option key={fw.value} value={fw.value}>
                           {fw.label}
@@ -345,31 +391,22 @@ export function CodingStudio({
 
             <ErrorBanner message={error} />
 
-            <Button
-              onClick={() => void handleRun()}
-              disabled={
-                loading || (tab === "generate" ? !genPrompt.trim() : !codeInput.trim())
-              }
-              className="w-full"
-            >
+            <Button onClick={() => void handleRun()} disabled={isDisabled} className="w-full h-10">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {tab === "generate"
                 ? "Generate Code"
                 : tab === "debug"
-                  ? "Analyze & Debug"
+                  ? "Fix My Code"
                   : tab === "explain"
                     ? "Explain Code"
-                    : "Generate Unit Tests"}
+                    : "Write Unit Tests"}
             </Button>
           </CardContent>
         </Card>
 
-        {/* Right Pane: Structured AI Output */}
-        <Card className="flex flex-col">
-          <CardHeader>
-            <CardTitle>Assistant Output</CardTitle>
-          </CardHeader>
-          <CardContent className="flex-1 space-y-4">
+        {/* Output */}
+        <Card>
+          <CardContent className="p-4 space-y-3">
             {tab === "generate" ? (
               genResult ? (
                 <div className="space-y-3">
@@ -377,24 +414,23 @@ export function CodingStudio({
                     {genResult.verified === true ? (
                       <Badge variant="success">
                         <ShieldCheck className="h-3 w-3" />
-                        Static Check Passed
-                        {genResult.verification_checker ? ` (${genResult.verification_checker})` : ""}
+                        Verified — ready to run
                       </Badge>
                     ) : genResult.verified === false ? (
                       <Badge variant="destructive">
                         <Bug className="h-3 w-3" />
-                        Static Check Failed
-                        {genResult.verification_checker ? ` (${genResult.verification_checker})` : ""}
+                        Issue found before running
                       </Badge>
                     ) : (
-                      <Badge variant="outline">Not Statically Checked ({genResult.language})</Badge>
+                      <Badge variant="outline">Generated ({genResult.language})</Badge>
                     )}
                     <MetricsBar metrics={genResult.metrics} model={genResult.model} />
                   </div>
+
                   {genResult.verified === false && (genResult.verification_warnings?.length ?? 0) > 0 ? (
-                    <div className="rounded-md border border-rose-500/40 bg-rose-950/30 p-3 text-xs space-y-1">
+                    <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs space-y-1">
                       <div className="font-semibold text-rose-300">
-                        Verification caught errors in the generated code:
+                        Checker caught a problem ({genResult.verification_checker}):
                       </div>
                       <ul className="list-disc space-y-0.5 pl-4 font-mono text-[11px] text-rose-200/90">
                         {genResult.verification_warnings?.map((warn, idx) => (
@@ -403,28 +439,42 @@ export function CodingStudio({
                       </ul>
                     </div>
                   ) : null}
+
                   {genResult.code ? (
                     <div className="space-y-2">
-                      <CodeBlock code={genResult.code} language={genResult.language} title="Generated Implementation" />
+                      <CodeBlock code={genResult.code} language={genResult.language} title="Code" />
                       <div className="flex flex-wrap gap-1.5">
                         <Button size="sm" variant="outline" onClick={() => transferCode("debug", genResult.code!)}>
-                          Send to Debug
+                          Fix Bugs
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => transferCode("explain", genResult.code!)}>
-                          Explain This
+                          Explain
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => transferCode("tests", genResult.code!)}>
                           Write Tests
                         </Button>
                       </div>
                     </div>
+                  ) : (
+                    <MarkdownRenderer content={genResult.response} />
+                  )}
+
+                  {genResult.code ? (
+                    <details className="rounded-lg border border-border/70 bg-background/40 px-3 py-2 text-xs">
+                      <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                        Notes & usage explanation
+                      </summary>
+                      <div className="mt-2 border-t border-border/60 pt-2">
+                        <MarkdownRenderer content={genResult.response} />
+                      </div>
+                    </details>
                   ) : null}
-                  <MarkdownRenderer content={genResult.response} />
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  Enter a specification and click <strong>Generate Code</strong> to invoke `POST /api/v1/generate`.
-                </p>
+                <div className="flex min-h-[260px] flex-col items-center justify-center text-center text-xs text-muted-foreground">
+                  <Wand2 className="mb-2 h-6 w-6 text-muted-foreground/60" />
+                  Describe what you want on the left and click <strong>Generate Code</strong>.
+                </div>
               )
             ) : null}
 
@@ -435,30 +485,30 @@ export function CodingStudio({
                     <Badge variant={debugResult.bug_detected ? "warning" : "success"}>
                       {debugResult.bug_detected ? (
                         <>
-                          <Bug className="h-3 w-3" /> Issue Identified
+                          <Bug className="h-3 w-3" /> Bug Found & Fixed
                         </>
                       ) : (
                         <>
-                          <ShieldCheck className="h-3 w-3" /> No Bug Detected
+                          <ShieldCheck className="h-3 w-3" /> Looks Clean
                         </>
                       )}
                     </Badge>
                     <MetricsBar metrics={debugResult.metrics} model={debugResult.model} />
                   </div>
-                  <div className="rounded-md border border-border bg-secondary/40 p-3 text-xs space-y-1">
-                    <div className="font-semibold text-indigo-300">Identified Issue</div>
-                    <p className="text-foreground/90">{debugResult.identified_issue}</p>
+                  <div className="rounded-lg border border-border bg-secondary/40 p-3 text-xs space-y-1">
+                    <div className="font-semibold text-indigo-300">What happened</div>
+                    <p className="text-foreground/90 leading-relaxed">{debugResult.identified_issue}</p>
                   </div>
                   {debugResult.corrected_code ? (
                     <CodeBlock
                       code={debugResult.corrected_code}
                       language={debugResult.language}
-                      title="Corrected Code"
+                      title="Fixed Code"
                     />
                   ) : null}
                   {debugResult.edge_cases.length > 0 ? (
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-semibold text-muted-foreground">Edge Cases</div>
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-muted-foreground">Things to watch out for</div>
                       <ul className="list-disc space-y-1 pl-5 text-xs text-foreground/90">
                         {debugResult.edge_cases.map((ec, i) => (
                           <li key={i}>{ec}</li>
@@ -466,14 +516,12 @@ export function CodingStudio({
                       </ul>
                     </div>
                   ) : null}
-                  <div className="border-t border-border pt-3">
-                    <MarkdownRenderer content={debugResult.explanation} />
-                  </div>
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  Paste code and click <strong>Analyze & Debug</strong>. Clean code is reported as bug-free rather than inventing issues.
-                </p>
+                <div className="flex min-h-[260px] flex-col items-center justify-center text-center text-xs text-muted-foreground">
+                  <Bug className="mb-2 h-6 w-6 text-muted-foreground/60" />
+                  Paste your code on the left and click <strong>Fix My Code</strong>.
+                </div>
               )
             ) : null}
 
@@ -482,17 +530,18 @@ export function CodingStudio({
                 <div className="space-y-3">
                   <MetricsBar metrics={explainResult.metrics} model={explainResult.model} />
                   {explainResult.complexity ? (
-                    <div className="rounded-md border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs space-y-1">
-                      <div className="font-semibold text-cyan-300">Complexity Analysis</div>
+                    <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs space-y-1">
+                      <div className="font-semibold text-cyan-300">Speed & Memory</div>
                       <MarkdownRenderer content={explainResult.complexity} />
                     </div>
                   ) : null}
                   <MarkdownRenderer content={explainResult.explanation} />
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  Paste code and choose `low`, `medium`, or `high` detail level.
-                </p>
+                <div className="flex min-h-[260px] flex-col items-center justify-center text-center text-xs text-muted-foreground">
+                  <BookOpenCheck className="mb-2 h-6 w-6 text-muted-foreground/60" />
+                  Paste any code snippet to get a clear step-by-step explanation.
+                </div>
               )
             ) : null}
 
@@ -513,16 +562,17 @@ export function CodingStudio({
                     <CodeBlock
                       code={testsResult.test_code}
                       language={testsResult.language}
-                      title={`Generated ${testsResult.framework} Suite`}
+                      title={`${testsResult.framework} Tests`}
                     />
                   ) : (
                     <MarkdownRenderer content={testsResult.response} />
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  Select a framework (`pytest`, `vitest`, `jest`, `gtest`, etc.) and click <strong>Generate Unit Tests</strong>.
-                </p>
+                <div className="flex min-h-[260px] flex-col items-center justify-center text-center text-xs text-muted-foreground">
+                  <FlaskConical className="mb-2 h-6 w-6 text-muted-foreground/60" />
+                  Paste a function on the left to generate ready-to-run unit tests.
+                </div>
               )
             ) : null}
           </CardContent>
