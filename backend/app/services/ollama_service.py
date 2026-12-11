@@ -1,0 +1,265 @@
+"""Reusable asynchronous HTTPX client wrapper for the local Ollama API."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from backend.app.config import Settings
+from backend.app.core.exceptions import (
+    OllamaInvalidResponseError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+    OllamaUpstreamError,
+)
+from backend.app.schemas.responses import InferenceMetrics
+
+logger = logging.getLogger("backend.ollama")
+
+
+@dataclass(frozen=True)
+class OllamaHealthResult:
+    """Result returned by probing the local Ollama `/api/tags` endpoint."""
+
+    ollama_reachable: bool
+    configured_model: str
+    model_available: bool
+    installed_models: list[str] = field(default_factory=list)
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
+class OllamaChatResult:
+    """Normalized output and timing telemetry from Ollama `/api/chat`."""
+
+    content: str
+    model: str
+    metrics: InferenceMetrics
+
+
+def _normalize_model_tag(name: str) -> str:
+    cleaned = name.strip()
+    return cleaned if ":" in cleaned else f"{cleaned}:latest"
+
+
+class OllamaService:
+    """Manages one shared AsyncClient and sequential concurrency guard for Ollama."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._settings = settings
+        self._owns_client = client is None
+        self._client: httpx.AsyncClient | None = client
+        self._semaphore = asyncio.Semaphore(settings.ollama_max_concurrency)
+
+    async def startup(self) -> None:
+        """Create the reusable HTTPX AsyncClient when not externally injected."""
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self._settings.ollama_base_url,
+                timeout=httpx.Timeout(self._settings.ollama_timeout_seconds),
+            )
+
+    async def close(self) -> None:
+        """Close the managed HTTPX AsyncClient cleanly on shutdown."""
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self._settings.ollama_base_url,
+                timeout=httpx.Timeout(self._settings.ollama_timeout_seconds),
+            )
+        return self._client
+
+    async def check_health(self) -> OllamaHealthResult:
+        """Check live Ollama connectivity and whether the configured model is installed."""
+        client = self._get_client()
+        target_model = self._settings.ollama_model
+        normalized_target = _normalize_model_tag(target_model)
+
+        try:
+            response = await client.get(
+                "/api/tags",
+                timeout=httpx.Timeout(self._settings.ollama_health_timeout_seconds),
+            )
+        except httpx.TimeoutException as exc:
+            logger.warning("Ollama health check timed out: %s", exc)
+            return OllamaHealthResult(
+                ollama_reachable=False,
+                configured_model=target_model,
+                model_available=False,
+                detail="Timed out connecting to Ollama.",
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("Ollama health check failed: %s", exc)
+            return OllamaHealthResult(
+                ollama_reachable=False,
+                configured_model=target_model,
+                model_available=False,
+                detail="Cannot connect to Ollama server.",
+            )
+
+        if response.status_code != 200:
+            return OllamaHealthResult(
+                ollama_reachable=False,
+                configured_model=target_model,
+                model_available=False,
+                detail=f"Ollama /api/tags returned HTTP {response.status_code}.",
+            )
+
+        try:
+            payload = response.json()
+        except ValueError:
+            return OllamaHealthResult(
+                ollama_reachable=True,
+                configured_model=target_model,
+                model_available=False,
+                detail="Ollama /api/tags returned malformed JSON.",
+            )
+
+        models = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(models, list):
+            return OllamaHealthResult(
+                ollama_reachable=True,
+                configured_model=target_model,
+                model_available=False,
+                detail="Ollama /api/tags payload is missing a valid 'models' list.",
+            )
+
+        installed_names = {
+            _normalize_model_tag(item["name"])
+            for item in models
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        }
+        available = normalized_target in installed_names
+        detail = None if available else f"Model '{target_model}' not found in Ollama registry."
+        return OllamaHealthResult(
+            ollama_reachable=True,
+            configured_model=target_model,
+            model_available=available,
+            installed_models=sorted(installed_names),
+            detail=detail,
+        )
+
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+        model: str | None = None,
+    ) -> OllamaChatResult:
+        """Send a non-streaming chat completion request to Ollama `/api/chat`."""
+        client = self._get_client()
+        chosen_temp = self._settings.ollama_temperature if temperature is None else temperature
+        chosen_model = model or self._settings.ollama_model
+        request_body: dict[str, Any] = {
+            "model": chosen_model,
+            "messages": messages,
+            "stream": False,
+            "options": {
+                "temperature": chosen_temp,
+                "num_ctx": self._settings.ollama_num_ctx,
+                "num_predict": self._settings.ollama_num_predict,
+            },
+        }
+
+        async with self._semaphore:
+            started = time.perf_counter()
+            try:
+                response = await client.post("/api/chat", json=request_body)
+            except httpx.TimeoutException as exc:
+                logger.error("Ollama chat request timed out after %ss", self._settings.ollama_timeout_seconds)
+                raise OllamaTimeoutError(
+                    message=f"Ollama timed out after {self._settings.ollama_timeout_seconds}s.",
+                    details={"model": chosen_model},
+                ) from exc
+            except (httpx.ConnectError, httpx.NetworkError) as exc:
+                logger.error("Ollama unavailable at %s: %s", self._settings.ollama_base_url, exc)
+                raise OllamaUnavailableError(
+                    message="Local Ollama server is unavailable.",
+                    details={"ollama_base_url": self._settings.ollama_base_url},
+                ) from exc
+            except httpx.HTTPError as exc:
+                logger.error("Unexpected HTTPX transport error talking to Ollama: %s", exc)
+                raise OllamaUnavailableError(
+                    message="Transport error communicating with local Ollama server.",
+                    details={"error_type": type(exc).__name__},
+                ) from exc
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+
+        if response.status_code >= 400:
+            upstream_detail = response.text[:500]
+            logger.error("Ollama HTTP %s: %s", response.status_code, upstream_detail)
+            raise OllamaUpstreamError(
+                message=f"Ollama returned HTTP {response.status_code}.",
+                details={"status_code": response.status_code, "body": upstream_detail},
+            )
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise OllamaInvalidResponseError(
+                message="Ollama returned non-JSON response body.",
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise OllamaInvalidResponseError(
+                message="Ollama JSON response must be an object.",
+            )
+
+        message_obj = payload.get("message")
+        if not isinstance(message_obj, dict) or not isinstance(message_obj.get("content"), str):
+            raise OllamaInvalidResponseError(
+                message="Ollama response is missing a valid 'message.content' string.",
+            )
+
+        content = message_obj["content"].strip()
+        if not content:
+            raise OllamaInvalidResponseError(
+                message="Ollama returned an empty assistant response.",
+            )
+
+        prompt_tokens = payload.get("prompt_eval_count")
+        completion_tokens = payload.get("eval_count")
+        eval_duration_ns = payload.get("eval_duration")
+
+        safe_prompt_tokens = prompt_tokens if isinstance(prompt_tokens, int) and prompt_tokens >= 0 else 0
+        safe_completion_tokens = (
+            completion_tokens if isinstance(completion_tokens, int) and completion_tokens >= 0 else 0
+        )
+        tokens_per_second: float | None = None
+        if (
+            safe_completion_tokens > 0
+            and isinstance(eval_duration_ns, int)
+            and eval_duration_ns > 0
+        ):
+            tokens_per_second = round(safe_completion_tokens / (eval_duration_ns / 1_000_000_000.0), 2)
+
+        reported_model = payload.get("model")
+        model_name = (
+            reported_model.strip()
+            if isinstance(reported_model, str) and reported_model.strip()
+            else self._settings.ollama_model
+        )
+
+        return OllamaChatResult(
+            content=content,
+            model=model_name,
+            metrics=InferenceMetrics(
+                latency_ms=latency_ms,
+                prompt_tokens=safe_prompt_tokens,
+                completion_tokens=safe_completion_tokens,
+                tokens_per_second=tokens_per_second,
+            ),
+        )

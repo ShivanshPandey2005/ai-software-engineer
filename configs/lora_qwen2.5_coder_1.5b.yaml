@@ -1,0 +1,43 @@
+# MLX-LM LoRA Training Configuration for Qwen2.5-Coder-1.5B-Instruct
+# Optimized for Apple Silicon unified memory (safe for 8 GB, scalable to 16 GB).
+# Override values dynamically via environment variables or CLI flags in scripts/train_lora.py.
+
+model: "models/base/qwen2.5-coder-1.5b-instruct-4bit"
+train: true
+fine_tune_type: "lora"
+data: "data/processed"
+
+# Reproducibility
+seed: 42
+
+# Memory & throughput controls (effective batch size = batch_size * grad_accumulation_steps = 4)
+# Initial 8 GB unified memory safe sequence length = 512
+batch_size: 1
+grad_accumulation_steps: 4
+grad_checkpoint: true
+max_seq_length: 512
+
+# Optimizer & training schedule
+iters: 504
+learning_rate: 1.0e-4
+val_batches: -1
+steps_per_report: 10
+steps_per_eval: 150
+save_every: 100
+
+# Train loss only on assistant completion tokens (ignores system/user prompt loss)
+mask_prompt: true
+
+# LoRA adapter geometry (applied to top transformer blocks; 8 is conservative for 8GB, 16 for 16GB)
+num_layers: 8
+adapter_path: "models/adapters/qwen2.5-coder-1.5b-lora-v1"
+
+lora_parameters:
+  keys:
+    - "self_attn.q_proj"
+    - "self_attn.k_proj"
+    - "self_attn.v_proj"
+    - "self_attn.o_proj"
+  rank: 8
+  scale: 20.0
+  dropout: 0.05

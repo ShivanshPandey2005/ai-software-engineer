@@ -1,0 +1,79 @@
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environment variables & local secrets
+.env
+.env.local
+
+# Model weights, GGUF exports, and checkpoints (large binary files)
+models/base/*
+!models/base/.gitkeep
+models/adapters/*
+!models/adapters/.gitkeep
+models/fused/*
+!models/fused/.gitkeep
+
+# Processed datasets & generated logs/reports
+data/processed/*
+!data/processed/.gitkeep
+logs/training/*
+!logs/training/.gitkeep
+logs/eval/*
+!logs/eval/.gitkeep
+
+# Frontend / Node.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+
+# Vector database local storage
+qdrant_storage/
+
+# macOS metadata & editors
+.DS_Store
+.vscode/
+.idea/
+
+# Additional Python environments
+.venv-*/
+venv/
+
+# Environment files and secrets
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+
+# Model exports and checkpoints
+*.gguf
+*.safetensors
+*.pt
+*.pth
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+
+# Frontend generated files
+frontend/coverage/
+frontend/.turbo/
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+models/quantized/*
+!models/quantized/.gitkeep
+
+# Locally built external conversion tools
+tools/

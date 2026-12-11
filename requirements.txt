@@ -1,0 +1,42 @@
+# =============================================================================
+# CUSTOM AI SOFTWARE ENGINEER - Python Dependencies (Apple Silicon / macOS)
+# Strictly Apple Silicon compatible. No CUDA, no bitsandbytes, no paid LLM APIs.
+# Requires Python >= 3.11 (3.11 or 3.12) on arm64 macOS >= 14.0.
+# =============================================================================
+
+# --- Apple MLX & LoRA Fine-Tuning (Phases 2, 6, 7, 8, 9) ---
+mlx>=0.32.3; platform_system == "Darwin" and platform_machine == "arm64"
+mlx-lm[train]>=0.32.0; platform_system == "Darwin" and platform_machine == "arm64"
+
+# --- Model Hub, Tokenization & Datasets ---
+huggingface-hub>=0.26.0
+transformers>=5.7.0
+tokenizers>=0.20.0
+safetensors>=0.4.5
+sentencepiece>=0.2.0
+datasets>=3.0.0
+numpy>=1.26.0,<3.0.0
+PyYAML>=6.0.2
+tqdm>=4.66.0
+
+# --- Configuration & CLI Utilities ---
+python-dotenv>=1.0.1
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+rich>=13.9.0
+
+# --- FastAPI Backend & Serving (Phase 10) ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+httpx>=0.27.2
+python-multipart>=0.0.12
+
+# --- Local Vector DB & Local Embeddings for RAG (Phase 11) ---
+# FastEmbed runs natively on Apple Silicon via ONNX Runtime without PyTorch/CUDA
+qdrant-client>=1.12.0
+fastembed>=0.4.0
+pypdf>=5.0.0
+
+# --- Testing & Code Quality ---
+pytest>=8.3.0
+ruff>=0.7.0

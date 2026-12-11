@@ -1,0 +1,103 @@
+"""Unit tests for GET /health and OpenAPI /docs routes."""
+
+from __future__ import annotations
+
+import httpx
+
+from backend.tests.conftest import make_test_client
+
+
+def test_health_ok_when_ollama_and_model_available() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/tags"
+        return httpx.Response(
+            200,
+            json={"models": [{"name": "qwen2.5-coder-1.5b-ft:latest"}, {"name": "qwen2.5-coder:3b"}]},
+        )
+
+    with make_test_client(handler) as client:
+        resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["api_status"] == "ok"
+    assert body["ollama_reachable"] is True
+    assert body["configured_model"] == "qwen2.5-coder-1.5b-ft:latest"
+    assert body["model_available"] is True
+    assert body["installed_models"] == ["qwen2.5-coder-1.5b-ft:latest", "qwen2.5-coder:3b"]
+
+
+def test_health_normalizes_tagless_model_name() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"models": [{"name": "qwen2.5-coder-1.5b-ft:latest"}]},
+        )
+
+    with make_test_client(handler, ollama_model="qwen2.5-coder-1.5b-ft") as client:
+        resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json()["model_available"] is True
+
+
+def test_health_degraded_when_model_missing() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"models": [{"name": "some-other-model:latest"}]},
+        )
+
+    with make_test_client(handler) as client:
+        resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["ollama_reachable"] is True
+    assert body["model_available"] is False
+
+
+def test_health_degraded_when_ollama_unreachable() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    with make_test_client(handler) as client:
+        resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["api_status"] == "ok"
+    assert body["ollama_reachable"] is False
+    assert body["model_available"] is False
+
+
+def test_health_degraded_when_ollama_returns_malformed_json() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="{not-json")
+
+    with make_test_client(handler) as client:
+        resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["model_available"] is False
+
+
+def test_openapi_docs_accessible() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"models": []})
+
+    with make_test_client(handler) as client:
+        docs_resp = client.get("/docs")
+        schema_resp = client.get("/openapi.json")
+    assert docs_resp.status_code == 200
+    assert schema_resp.status_code == 200
+    paths = schema_resp.json()["paths"]
+    for expected in (
+        "/health",
+        "/api/v1/chat",
+        "/api/v1/generate",
+        "/api/v1/debug",
+        "/api/v1/explain",
+        "/api/v1/tests",
+    ):
+        assert expected in paths
