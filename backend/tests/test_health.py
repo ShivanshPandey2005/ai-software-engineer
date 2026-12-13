@@ -117,6 +117,8 @@ def test_health_openai_compatible_mode_reports_models_and_hides_secret() -> None
                 "data": [
                     {"id": "llama-3.3-70b-versatile"},
                     {"id": "whisper-large-v3"},
+                    {"id": "canopylabs/orpheus-v1-english"},
+                    {"id": "openai/gpt-oss-safeguard-20b"},
                     {"id": "qwen/qwen3-32b"},
                 ]
             },

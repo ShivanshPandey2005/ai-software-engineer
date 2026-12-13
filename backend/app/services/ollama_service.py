@@ -50,7 +50,10 @@ def _normalize_model_tag(name: str) -> str:
 
 def _is_non_chat_cloud_model(model_id: str) -> bool:
     lowered = model_id.lower()
-    return any(marker in lowered for marker in ("whisper", "playai-tts", "tts-", "llama-guard"))
+    return any(
+        marker in lowered
+        for marker in ("whisper", "playai-tts", "tts-", "llama-guard", "orpheus", "prompt-guard", "safeguard")
+    )
 
 
 class OllamaService:
