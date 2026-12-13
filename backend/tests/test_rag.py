@@ -362,3 +362,16 @@ def test_rag_api_ingest_search_ask_and_error_paths(tmp_path: Path) -> None:
         del_resp = client.delete("/api/v1/rag/repos/demo-repo")
         assert del_resp.status_code == 200
         assert client.get("/api/v1/rag/status").json()["points_count"] == 0
+
+
+def test_ingestion_skips_lockfiles_and_generated_bundles(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("def greet() -> str:\n    return 'hi'\n", encoding="utf-8")
+    (repo / "package-lock.json").write_text('{"name": "demo", "lockfileVersion": 3}\n', encoding="utf-8")
+    (repo / "yarn.lock").write_text("# yarn lockfile v1\n", encoding="utf-8")
+    (repo / "bundle.min.js").write_text("console.log(1);", encoding="utf-8")
+
+    result = discover_and_read_repository(repo)
+    assert [f.file_path for f in result.files] == ["app.py"]
+    assert result.skip_reasons.get("ignored_generated_or_lockfile") == 3

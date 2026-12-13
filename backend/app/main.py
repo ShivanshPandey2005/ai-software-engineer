@@ -64,9 +64,10 @@ def create_app(
         application.state.coding_service = CodingService(managed_ollama, resolved_settings)
         application.state.rag_service = managed_rag
         logger.info(
-            "FastAPI started (model=%s, ollama_base_url=%s, qdrant_mode=%s, embedder=%s)",
-            resolved_settings.ollama_model,
-            resolved_settings.ollama_base_url,
+            "FastAPI started (provider=%s, model=%s, base_url=%s, qdrant_mode=%s, embedder=%s)",
+            resolved_settings.active_provider,
+            resolved_settings.active_model,
+            resolved_settings.active_base_url,
             resolved_settings.qdrant_mode,
             resolved_settings.embedding_model_name,
         )
@@ -88,7 +89,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],
     )
 

@@ -119,6 +119,21 @@ IGNORED_EXTENSIONS: frozenset[str] = frozenset(
     }
 )
 
+IGNORED_FILENAMES: frozenset[str] = frozenset(
+    {
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+        "poetry.lock",
+        "cargo.lock",
+        "composer.lock",
+        "gemfile.lock",
+        "tsconfig.tsbuildinfo",
+        "next-env.d.ts",
+    }
+)
+
 SENSITIVE_FILENAME_PATTERNS: tuple[str, ...] = (
     ".env",
     ".env.*",
@@ -285,6 +300,7 @@ def discover_and_read_repository(
                 resolved_file = fpath
 
             rel_posix = fpath.relative_to(resolved_root).as_posix()
+            lower_name = fname.lower()
             lower_ext = fpath.suffix.lower()
 
             if _is_sensitive_filename(fname):
@@ -293,6 +309,10 @@ def discover_and_read_repository(
 
             if _matches_gitignore(rel_posix, is_dir=False, patterns=gitignore_patterns):
                 result.record_skip("gitignore")
+                continue
+
+            if lower_name in IGNORED_FILENAMES or lower_name.endswith((".min.js", ".min.css")):
+                result.record_skip("ignored_generated_or_lockfile")
                 continue
 
             if lower_ext in IGNORED_EXTENSIONS:

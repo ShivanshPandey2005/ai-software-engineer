@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     ollama_num_ctx: int = Field(default=4096, ge=256, le=32768)
     ollama_num_predict: int = Field(default=2048, ge=32, le=4096)
     ollama_max_concurrency: int = Field(default=1, ge=1, le=8)
+
+    # Optional OpenAI-compatible cloud provider (Groq, Gemini OpenAI endpoint, OpenRouter, etc.).
+    # When llm_provider=="auto" (default), cloud mode activates only if llm_api_key is configured;
+    # otherwise local Ollama remains the active provider.
+    llm_provider: Literal["auto", "ollama", "openai_compatible"] = Field(default="auto")
+    llm_api_base_url: str = Field(default="https://api.groq.com/openai/v1")
+    llm_api_key: str | None = Field(default=None, repr=False)
+    llm_model: str | None = Field(default=None)
+
     enable_static_code_verification: bool = Field(default=True)
     code_repair_max_attempts: int = Field(default=2, ge=0, le=3)
 
@@ -47,7 +56,11 @@ class Settings(BaseSettings):
     max_history_total_chars: int = Field(default=12000, ge=500, le=32000)
 
     cors_origins: list[str] = Field(
-        default_factory=lambda: ["http://127.0.0.1:3000", "http://localhost:3000"]
+        default_factory=lambda: [
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            "https://ai-software-engineer-nu.vercel.app",
+        ]
     )
 
     qdrant_mode: Literal["local", "remote"] = Field(default="local")
@@ -92,13 +105,46 @@ class Settings(BaseSettings):
             raise ValueError("RAG_CHUNK_OVERLAP must be strictly smaller than RAG_CHUNK_SIZE")
         return self
 
-    @field_validator("ollama_base_url")
+    @property
+    def active_provider(self) -> Literal["ollama", "openai_compatible"]:
+        """Resolve effective LLM provider: cloud API when configured, otherwise local Ollama."""
+        if self.llm_provider == "ollama":
+            return "ollama"
+        if self.llm_provider == "openai_compatible":
+            return "openai_compatible"
+        return "openai_compatible" if self.llm_api_key else "ollama"
+
+    @property
+    def active_base_url(self) -> str:
+        """Base URL of the active LLM provider (without trailing slash)."""
+        return (
+            self.llm_api_base_url
+            if self.active_provider == "openai_compatible"
+            else self.ollama_base_url
+        )
+
+    @property
+    def active_model(self) -> str:
+        """Default model name for the active LLM provider."""
+        if self.active_provider == "openai_compatible" and self.llm_model:
+            return self.llm_model
+        return self.ollama_model
+
+    @field_validator("ollama_base_url", "llm_api_base_url")
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         cleaned = value.strip().rstrip("/")
         if not cleaned.startswith(("http://", "https://")):
-            raise ValueError("OLLAMA_BASE_URL must start with http:// or https://")
+            raise ValueError("LLM base URL must start with http:// or https://")
         return cleaned
+
+    @field_validator("llm_api_key", "llm_model")
+    @classmethod
+    def _strip_optional_llm_field(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("ollama_model")
     @classmethod

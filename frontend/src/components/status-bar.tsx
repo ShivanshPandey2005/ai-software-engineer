@@ -114,13 +114,17 @@ export function StatusBar({
             <Select
               value={activeModel}
               onChange={(e) => onModelChange(e.target.value)}
-              className="h-8 max-w-[165px] text-xs"
+              className="h-8 max-w-[210px] text-xs"
               aria-label="AI Model"
               title="Switch AI model"
             >
               {installedModels.map((m) => (
                 <option key={m} value={m}>
-                  {m.includes("3b") ? "Smart (3B)" : m.includes("1.5b") ? "Fast (1.5B)" : m}
+                  {m.startsWith("qwen2.5-coder:3b")
+                    ? "Smart (3B)"
+                    : m.startsWith("qwen2.5-coder-1.5b")
+                      ? "Fast (1.5B)"
+                      : m}
                 </option>
               ))}
             </Select>

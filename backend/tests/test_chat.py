@@ -173,3 +173,66 @@ def test_chat_forwards_custom_model_override_and_rejects_bad_tag() -> None:
     assert captured[0]["model"] == "qwen2.5-coder:3b"
     assert ok_resp.json()["model"] == "qwen2.5-coder:3b"
     assert bad_resp.status_code == 422
+
+
+def test_chat_openai_compatible_provider_and_sanitized_auth_error() -> None:
+    secret = "gsk_chat_secret_98765"
+    captured_urls: list[str] = []
+    captured_auth: list[str | None] = []
+    captured_bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(request.url))
+        captured_auth.append(request.headers.get("authorization"))
+        captured_bodies.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={
+                "model": "llama-3.3-70b-versatile",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "Decorators wrap callables cleanly.",
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 24, "completion_tokens": 8},
+            },
+        )
+
+    with make_test_client(
+        handler,
+        llm_provider="openai_compatible",
+        llm_api_base_url="https://api.groq.com/openai/v1",
+        llm_api_key=secret,
+        llm_model="llama-3.3-70b-versatile",
+    ) as client:
+        resp = client.post("/api/v1/chat", json={"message": "Explain decorators"})
+
+    assert resp.status_code == 200
+    assert captured_urls == ["https://api.groq.com/openai/v1/chat/completions"]
+    assert captured_auth == [f"Bearer {secret}"]
+    assert captured_bodies[0]["model"] == "llama-3.3-70b-versatile"
+    assert secret not in resp.text
+    body = resp.json()
+    assert body["response"] == "Decorators wrap callables cleanly."
+    assert body["metrics"]["prompt_tokens"] == 24
+    assert body["metrics"]["completion_tokens"] == 8
+
+    def unauthorized_handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": f"Invalid key {secret}"}})
+
+    with make_test_client(
+        unauthorized_handler,
+        llm_provider="openai_compatible",
+        llm_api_base_url="https://api.groq.com/openai/v1",
+        llm_api_key=secret,
+        llm_model="llama-3.3-70b-versatile",
+    ) as client:
+        auth_err = client.post("/api/v1/chat", json={"message": "Explain decorators"})
+
+    assert auth_err.status_code == 502
+    assert secret not in auth_err.text
+    assert "authentication failed" in auth_err.json()["error"]["message"].lower()

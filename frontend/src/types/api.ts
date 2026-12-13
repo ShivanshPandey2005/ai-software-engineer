@@ -10,6 +10,7 @@ export interface InferenceMetrics {
 export interface HealthResponse {
   status: "ok" | "degraded";
   api_status: "ok";
+  provider?: "ollama" | "openai_compatible";
   ollama_reachable: boolean;
   configured_model: string;
   model_available: boolean;

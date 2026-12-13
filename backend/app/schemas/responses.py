@@ -17,10 +17,11 @@ class InferenceMetrics(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Health and Ollama model availability payload for GET /health."""
+    """Health and LLM model availability payload for GET /health."""
 
     status: Literal["ok", "degraded"]
     api_status: Literal["ok"] = "ok"
+    provider: Literal["ollama", "openai_compatible"] = "ollama"
     ollama_reachable: bool
     configured_model: str
     model_available: bool

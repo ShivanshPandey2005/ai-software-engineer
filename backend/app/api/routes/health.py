@@ -21,10 +21,11 @@ async def health_check(
     return HealthResponse(
         status=overall,
         api_status="ok",
+        provider=probe.provider,
         ollama_reachable=probe.ollama_reachable,
         configured_model=probe.configured_model,
         model_available=probe.model_available,
         installed_models=probe.installed_models,
-        ollama_base_url=settings.ollama_base_url,
+        ollama_base_url=settings.active_base_url,
         detail=probe.detail,
     )

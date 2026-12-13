@@ -101,3 +101,65 @@ def test_openapi_docs_accessible() -> None:
         "/api/v1/tests",
     ):
         assert expected in paths
+
+
+def test_health_openai_compatible_mode_reports_models_and_hides_secret() -> None:
+    captured_auth: list[str | None] = []
+    captured_urls: list[str] = []
+    secret = "gsk_super_secret_value_12345"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_auth.append(request.headers.get("authorization"))
+        captured_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "llama-3.3-70b-versatile"},
+                    {"id": "whisper-large-v3"},
+                    {"id": "qwen/qwen3-32b"},
+                ]
+            },
+        )
+
+    with make_test_client(
+        handler,
+        llm_provider="auto",
+        llm_api_base_url="https://api.groq.com/openai/v1",
+        llm_api_key=secret,
+        llm_model="llama-3.3-70b-versatile",
+    ) as client:
+        resp = client.get("/health")
+
+    assert resp.status_code == 200
+    assert captured_urls == ["https://api.groq.com/openai/v1/models"]
+    assert captured_auth == [f"Bearer {secret}"]
+    assert secret not in resp.text
+
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["provider"] == "openai_compatible"
+    assert body["ollama_reachable"] is True
+    assert body["model_available"] is True
+    assert body["configured_model"] == "llama-3.3-70b-versatile"
+    assert body["ollama_base_url"] == "https://api.groq.com/openai/v1"
+    assert "whisper-large-v3" not in body["installed_models"]
+    assert body["installed_models"] == ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+
+
+def test_cors_allows_delete_method_for_vercel_origin() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"models": []})
+
+    with make_test_client(handler) as client:
+        resp = client.options(
+            "/api/v1/rag/repos/demo-repo",
+            headers={
+                "Origin": "https://ai-software-engineer-nu.vercel.app",
+                "Access-Control-Request-Method": "DELETE",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "https://ai-software-engineer-nu.vercel.app"
+    assert "DELETE" in resp.headers.get("access-control-allow-methods", "")
