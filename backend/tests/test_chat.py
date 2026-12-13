@@ -236,3 +236,32 @@ def test_chat_openai_compatible_provider_and_sanitized_auth_error() -> None:
     assert auth_err.status_code == 502
     assert secret not in auth_err.text
     assert "authentication failed" in auth_err.json()["error"]["message"].lower()
+
+    attempts = 0
+
+    def retry_429_handler(_: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "0.01"}, json={"error": {"message": "Rate limited"}})
+        return httpx.Response(
+            200,
+            json={
+                "model": "qwen/qwen3.8-27b",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Recovered cleanly"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+            },
+        )
+
+    with make_test_client(
+        retry_429_handler,
+        llm_provider="openai_compatible",
+        llm_api_base_url="https://api.groq.com/openai/v1",
+        llm_api_key=secret,
+        llm_model="qwen/qwen3.8-27b",
+    ) as client:
+        recovered = client.post("/api/v1/chat", json={"message": "Hello"})
+
+    assert recovered.status_code == 200
+    assert attempts == 2
+    assert recovered.json()["response"] == "Recovered cleanly"

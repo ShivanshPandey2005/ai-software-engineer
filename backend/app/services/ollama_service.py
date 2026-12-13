@@ -435,37 +435,57 @@ class OllamaService:
             "model": chosen_model,
             "messages": messages,
             "temperature": chosen_temp,
-            "max_tokens": self._settings.ollama_num_predict,
+            "max_tokens": min(self._settings.ollama_num_predict, 1536),
             "stream": False,
         }
         completions_url = f"{self._settings.active_base_url}/chat/completions"
 
         async with self._semaphore:
             started = time.perf_counter()
-            try:
-                response = await client.post(
-                    completions_url,
-                    headers=self._auth_headers(),
-                    json=request_body,
+            response: httpx.Response | None = None
+            for attempt in range(3):
+                try:
+                    response = await client.post(
+                        completions_url,
+                        headers=self._auth_headers(),
+                        json=request_body,
+                    )
+                except httpx.TimeoutException as exc:
+                    logger.error("Cloud LLM chat request timed out after %ss", self._settings.ollama_timeout_seconds)
+                    raise OllamaTimeoutError(
+                        message=f"Cloud LLM timed out after {self._settings.ollama_timeout_seconds}s.",
+                        details={"model": chosen_model},
+                    ) from exc
+                except (httpx.ConnectError, httpx.NetworkError) as exc:
+                    logger.error("Cloud LLM unavailable at %s: %s", self._settings.active_base_url, exc)
+                    raise OllamaUnavailableError(
+                        message="Cloud LLM API is unavailable.",
+                        details={"base_url": self._settings.active_base_url},
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    logger.error("Unexpected HTTPX transport error talking to cloud LLM API: %s", exc)
+                    raise OllamaUnavailableError(
+                        message="Transport error communicating with cloud LLM API.",
+                        details={"error_type": type(exc).__name__},
+                    ) from exc
+
+                if response.status_code != 429 or attempt == 2:
+                    break
+
+                retry_after_raw = response.headers.get("retry-after", "")
+                try:
+                    wait_seconds = float(retry_after_raw)
+                except ValueError:
+                    wait_seconds = 1.5 * (attempt + 1)
+                wait_seconds = max(0.01, min(wait_seconds, 8.0))
+                logger.warning(
+                    "Cloud LLM rate limit HTTP 429 on model %s; retrying in %.2fs (attempt %d/3)",
+                    chosen_model,
+                    wait_seconds,
+                    attempt + 1,
                 )
-            except httpx.TimeoutException as exc:
-                logger.error("Cloud LLM chat request timed out after %ss", self._settings.ollama_timeout_seconds)
-                raise OllamaTimeoutError(
-                    message=f"Cloud LLM timed out after {self._settings.ollama_timeout_seconds}s.",
-                    details={"model": chosen_model},
-                ) from exc
-            except (httpx.ConnectError, httpx.NetworkError) as exc:
-                logger.error("Cloud LLM unavailable at %s: %s", self._settings.active_base_url, exc)
-                raise OllamaUnavailableError(
-                    message="Cloud LLM API is unavailable.",
-                    details={"base_url": self._settings.active_base_url},
-                ) from exc
-            except httpx.HTTPError as exc:
-                logger.error("Unexpected HTTPX transport error talking to cloud LLM API: %s", exc)
-                raise OllamaUnavailableError(
-                    message="Transport error communicating with cloud LLM API.",
-                    details={"error_type": type(exc).__name__},
-                ) from exc
+                await asyncio.sleep(wait_seconds)
+            assert response is not None
             latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
         if response.status_code in (401, 403):
