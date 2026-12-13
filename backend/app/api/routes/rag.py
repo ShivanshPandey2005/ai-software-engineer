@@ -14,6 +14,7 @@ from backend.app.schemas.responses import (
     ErrorResponse,
     RagAskResponse,
     RagDeleteResponse,
+    RagIngestJobResponse,
     RagIngestResponse,
     RagSearchResponse,
     RagStatusResponse,
@@ -45,6 +46,35 @@ async def rag_ingest_endpoint(
 ) -> RagIngestResponse:
     """Index source files from a local repository into persistent embedded Qdrant."""
     return await rag_service.ingest_repository(payload)
+
+
+@router.post(
+    "/ingest/jobs",
+    status_code=202,
+    response_model=RagIngestJobResponse,
+    responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+    summary="Start asynchronous repository indexing job",
+)
+async def rag_start_ingest_job_endpoint(
+    payload: RagIngestRequest,
+    rag_service: RagServiceDep,
+) -> RagIngestJobResponse:
+    """Enqueue background repository indexing to avoid HTTP gateway timeouts."""
+    return await rag_service.start_ingest_job(payload)
+
+
+@router.get(
+    "/ingest/jobs/{job_id}",
+    response_model=RagIngestJobResponse,
+    responses={404: {"model": ErrorResponse}},
+    summary="Poll asynchronous repository indexing progress",
+)
+async def rag_get_ingest_job_endpoint(
+    job_id: str,
+    rag_service: RagServiceDep,
+) -> RagIngestJobResponse:
+    """Inspect live progress or final result of an asynchronous ingestion job."""
+    return await rag_service.get_ingest_job(job_id)
 
 
 @router.post(

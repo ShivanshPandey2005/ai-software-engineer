@@ -390,3 +390,42 @@ def test_ingestion_skips_lockfiles_and_generated_bundles(tmp_path: Path) -> None
     result = discover_and_read_repository(repo)
     assert [f.file_path for f in result.files] == ["app.py"]
     assert result.skip_reasons.get("ignored_generated_or_lockfile") == 3
+
+
+def test_async_ingest_job_lifecycle_completes_and_validates_errors(tmp_path: Path) -> None:
+    import time
+
+    repo = tmp_path / "async_repo"
+    repo.mkdir()
+    (repo / "auth.py").write_text("def verify_jwt(token: str) -> bool:\n    return bool(token)\n", encoding="utf-8")
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"models": []})
+
+    with _make_rag_test_client(tmp_path, handler) as client:
+        bad_start = client.post("/api/v1/rag/ingest/jobs", json={"repo_path": str(tmp_path / "missing")})
+        assert bad_start.status_code == 400
+
+        missing_job = client.get("/api/v1/rag/ingest/jobs/nonexistent")
+        assert missing_job.status_code == 404
+
+        start_resp = client.post(
+            "/api/v1/rag/ingest/jobs",
+            json={"repo_path": str(repo), "repo_id": "async-repo"},
+        )
+        assert start_resp.status_code == 202
+        job = start_resp.json()
+        assert job["repo_id"] == "async-repo"
+
+        final_job = job
+        for _ in range(30):
+            poll_resp = client.get(f"/api/v1/rag/ingest/jobs/{job['job_id']}")
+            assert poll_resp.status_code == 200
+            final_job = poll_resp.json()
+            if final_job["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.02)
+
+        assert final_job["status"] == "completed"
+        assert final_job["result"]["repo_id"] == "async-repo"
+        assert final_job["result"]["chunks_created"] >= 1

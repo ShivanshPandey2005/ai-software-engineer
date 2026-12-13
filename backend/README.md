@@ -52,8 +52,12 @@ cp backend/.env.example backend/.env  # optional; root `.env` is also loaded
 | `OLLAMA_HEALTH_TIMEOUT_SECONDS` | `5.0` | `/api/tags` probe timeout |
 | `OLLAMA_TEMPERATURE` | `0.2` | Default sampling temperature for coding tasks |
 | `OLLAMA_NUM_CTX` | `4096` | Context window sent to Ollama |
-| `OLLAMA_NUM_PREDICT` | `1024` | Max generated completion tokens |
-| `OLLAMA_MAX_CONCURRENCY` | `1` | Max simultaneous Ollama `/api/chat` requests |
+| `OLLAMA_NUM_PREDICT` | `2048` | Max generated completion tokens |
+| `OLLAMA_MAX_CONCURRENCY` | `1` | Max simultaneous inference requests |
+| `LLM_PROVIDER` | `auto` | `auto` uses OpenAI-compatible cloud API when `LLM_API_KEY` is set, else local Ollama |
+| `LLM_API_BASE_URL` | `https://api.groq.com/openai/v1` | OpenAI-compatible cloud base URL (Groq / Gemini / OpenRouter) |
+| `LLM_API_KEY` | *(unset)* | Optional bearer key for 24/7 cloud hosting (leave unset locally to use Ollama) |
+| `LLM_MODEL` | *(unset -> `OLLAMA_MODEL`)* | Cloud model identifier (e.g. `llama-3.3-70b-versatile` or `gemini-2.5-flash`) |
 | `MAX_REQUEST_CHARS` | `16000` | Max input characters for `message` / `prompt` / `code` |
 | `MAX_HISTORY_MESSAGES` | `12` | Max optional chat history entries |
 | `MAX_HISTORY_TOTAL_CHARS` | `12000` | Max combined chat history length |

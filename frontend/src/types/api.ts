@@ -155,6 +155,19 @@ export interface RagIngestResponse {
   duration_ms: number;
 }
 
+export interface RagIngestJobResponse {
+  success: boolean;
+  job_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  repo_id: string;
+  repo_path: string;
+  files_scanned: number;
+  total_chunks: number;
+  chunks_processed: number;
+  result?: RagIngestResponse | null;
+  error?: string | null;
+}
+
 export interface RagSearchRequest {
   query: string;
   top_k?: number;

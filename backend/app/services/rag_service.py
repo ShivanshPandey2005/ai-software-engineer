@@ -6,7 +6,11 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+from uuid import uuid4
 
 from backend.app.config import Settings
 from backend.app.core.exceptions import AppError
@@ -22,6 +26,7 @@ from backend.app.schemas.requests import (
 from backend.app.schemas.responses import (
     RagAskResponse,
     RagDeleteResponse,
+    RagIngestJobResponse,
     RagIngestResponse,
     RagSearchResponse,
     RagSourceCitation,
@@ -31,6 +36,32 @@ from backend.app.services.coding_service import BASE_SYSTEM_PROMPT
 from backend.app.services.ollama_service import OllamaService
 
 logger = logging.getLogger("backend.rag.service")
+
+
+@dataclass
+class _IngestJobRecord:
+    job_id: str
+    status: Literal["queued", "running", "completed", "failed"]
+    repo_id: str
+    repo_path: str
+    files_scanned: int = 0
+    total_chunks: int = 0
+    chunks_processed: int = 0
+    result: RagIngestResponse | None = None
+    error: str | None = None
+
+    def to_response(self) -> RagIngestJobResponse:
+        return RagIngestJobResponse(
+            job_id=self.job_id,
+            status=self.status,
+            repo_id=self.repo_id,
+            repo_path=self.repo_path,
+            files_scanned=self.files_scanned,
+            total_chunks=self.total_chunks,
+            chunks_processed=self.chunks_processed,
+            result=self.result,
+            error=self.error,
+        )
 
 
 def _slugify_repo_id(path: Path) -> str:
@@ -73,9 +104,15 @@ class RagService:
         self._store = store
         self._ollama = ollama_service
         self._write_lock = asyncio.Lock()
+        self._ingest_jobs: dict[str, _IngestJobRecord] = {}
+        self._ingest_tasks: dict[str, asyncio.Task[None]] = {}
 
     def close(self) -> None:
         """Close vector store resources cleanly during shutdown."""
+        for task in list(self._ingest_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._ingest_tasks.clear()
         self._store.close()
 
     def _run_ingestion_sync(
@@ -86,6 +123,7 @@ class RagService:
         chunk_size: int,
         chunk_overlap: int,
         replace_existing: bool,
+        on_progress: Callable[[int, int, int], None] | None = None,
     ) -> RagIngestResponse:
         started = time.perf_counter()
         ingestion = discover_and_read_repository(
@@ -111,27 +149,35 @@ class RagService:
                 seen_hashes.add(chunk.content_hash)
                 unique_chunks.append(chunk)
 
+        total_chunks = len(unique_chunks)
+        if on_progress is not None:
+            on_progress(ingestion.files_scanned, 0, total_chunks)
+
         logger.info(
             "RAG ingest scan finished for repo=%s: files=%d chunks=%d duplicates=%d",
             repo_id,
             len(ingestion.files),
-            len(unique_chunks),
+            total_chunks,
             duplicate_chunks,
         )
 
         verified_dim = self._embedder.verify_dimension()
+        vectors: list[list[float]] = []
         if unique_chunks:
             embed_started = time.perf_counter()
-            texts = [_format_embedding_input(chunk) for chunk in unique_chunks]
-            vectors = self._embedder.embed_texts(texts)
+            step = max(1, int(getattr(self._embedder, "batch_size", 16) or 16))
+            for start_idx in range(0, total_chunks, step):
+                batch_chunks = unique_chunks[start_idx : start_idx + step]
+                batch_texts = [_format_embedding_input(chunk) for chunk in batch_chunks]
+                vectors.extend(self._embedder.embed_texts(batch_texts))
+                if on_progress is not None:
+                    on_progress(ingestion.files_scanned, len(vectors), total_chunks)
             logger.info(
                 "RAG embedded %d chunks for repo=%s in %.2fs",
-                len(unique_chunks),
+                total_chunks,
                 repo_id,
                 time.perf_counter() - embed_started,
             )
-        else:
-            vectors = []
 
         stored_count = self._store.upsert_chunks(
             repo_id=repo_id,
@@ -158,8 +204,7 @@ class RagService:
             duration_ms=duration_ms,
         )
 
-    async def ingest_repository(self, request: RagIngestRequest) -> RagIngestResponse:
-        """Validate path, ingest files, chunk code, embed locally, and upsert to Qdrant."""
+    def _validate_ingest_request(self, request: RagIngestRequest) -> tuple[Path, str, int, int]:
         raw_path = Path(request.repo_path).expanduser()
         if not raw_path.exists() or not raw_path.is_dir():
             raise AppError(
@@ -181,7 +226,11 @@ class RagService:
                 code="invalid_chunk_config",
                 message="chunk_overlap must be strictly smaller than chunk_size.",
             )
+        return resolved, repo_id, chunk_size, chunk_overlap
 
+    async def ingest_repository(self, request: RagIngestRequest) -> RagIngestResponse:
+        """Validate path, ingest files, chunk code, embed locally, and upsert to Qdrant."""
+        resolved, repo_id, chunk_size, chunk_overlap = self._validate_ingest_request(request)
         async with self._write_lock:
             return await asyncio.to_thread(
                 self._run_ingestion_sync,
@@ -191,6 +240,97 @@ class RagService:
                 chunk_overlap=chunk_overlap,
                 replace_existing=request.replace_existing,
             )
+
+    def _prune_completed_jobs(self, limit: int = 20) -> None:
+        if len(self._ingest_jobs) <= limit:
+            return
+        removable = [
+            jid
+            for jid, rec in self._ingest_jobs.items()
+            if rec.status in ("completed", "failed")
+        ]
+        for jid in removable[: max(0, len(self._ingest_jobs) - limit)]:
+            self._ingest_jobs.pop(jid, None)
+
+    async def _execute_ingest_job(
+        self,
+        *,
+        job: _IngestJobRecord,
+        repo_root: Path,
+        chunk_size: int,
+        chunk_overlap: int,
+        replace_existing: bool,
+    ) -> None:
+        def update_progress(files_scanned: int, processed: int, total: int) -> None:
+            job.files_scanned = files_scanned
+            job.chunks_processed = processed
+            job.total_chunks = total
+
+        try:
+            async with self._write_lock:
+                job.status = "running"
+                result = await asyncio.to_thread(
+                    self._run_ingestion_sync,
+                    repo_root=repo_root,
+                    repo_id=job.repo_id,
+                    chunk_size=chunk_size,
+                    chunk_overlap=chunk_overlap,
+                    replace_existing=replace_existing,
+                    on_progress=update_progress,
+                )
+            job.total_chunks = result.chunks_created
+            job.chunks_processed = result.chunks_created
+            job.result = result
+            job.status = "completed"
+        except asyncio.CancelledError:
+            job.status = "failed"
+            job.error = "Ingestion job was cancelled."
+            raise
+        except AppError as exc:
+            logger.warning("Background RAG ingest job %s failed: %s", job.job_id, exc.message)
+            job.status = "failed"
+            job.error = exc.message
+        except Exception as exc:
+            logger.error("Unexpected background RAG ingest failure for %s", job.job_id, exc_info=True)
+            job.status = "failed"
+            job.error = f"Indexing failed: {exc}"
+        finally:
+            self._ingest_tasks.pop(job.job_id, None)
+
+    async def start_ingest_job(self, request: RagIngestRequest) -> RagIngestJobResponse:
+        """Start repository ingestion asynchronously so slow hosts avoid HTTP timeouts."""
+        resolved, repo_id, chunk_size, chunk_overlap = self._validate_ingest_request(request)
+        self._prune_completed_jobs()
+        job_id = uuid4().hex[:12]
+        job = _IngestJobRecord(
+            job_id=job_id,
+            status="queued",
+            repo_id=repo_id,
+            repo_path=str(resolved),
+        )
+        self._ingest_jobs[job_id] = job
+        task = asyncio.create_task(
+            self._execute_ingest_job(
+                job=job,
+                repo_root=resolved,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+                replace_existing=request.replace_existing,
+            )
+        )
+        self._ingest_tasks[job_id] = task
+        return job.to_response()
+
+    async def get_ingest_job(self, job_id: str) -> RagIngestJobResponse:
+        """Return live progress or final outcome for an asynchronous ingestion job."""
+        job = self._ingest_jobs.get(job_id)
+        if job is None:
+            raise AppError(
+                status_code=404,
+                code="ingest_job_not_found",
+                message=f"Ingestion job '{job_id}' was not found.",
+            )
+        return job.to_response()
 
     def _search_sync(
         self,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -17,7 +17,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ApiClientError, apiClient } from "@/lib/api";
 import { formatLatency } from "@/lib/utils";
-import type { RagIngestResponse, RagStatusResponse } from "@/types/api";
+import type { RagIngestJobResponse, RagIngestResponse, RagStatusResponse } from "@/types/api";
 
 interface RepoManagerProps {
   ragStatus: RagStatusResponse | null;
@@ -25,8 +25,14 @@ interface RepoManagerProps {
   onAskRepo: () => void;
 }
 
+const PRESET_PATHS = [
+  { label: "backend/app", value: "backend/app" },
+  { label: "frontend/src", value: "frontend/src" },
+  { label: "full repo (.)", value: "." },
+];
+
 export function RepoManager({ ragStatus, onStatusChanged, onAskRepo }: RepoManagerProps) {
-  const [repoPath, setRepoPath] = useState(".");
+  const [repoPath, setRepoPath] = useState("backend/app");
   const [repoId, setRepoId] = useState("");
   const [chunkSize, setChunkSize] = useState("1000");
   const [chunkOverlap, setChunkOverlap] = useState("150");
@@ -34,33 +40,62 @@ export function RepoManager({ ragStatus, onStatusChanged, onAskRepo }: RepoManag
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [ingesting, setIngesting] = useState(false);
+  const [ingestJob, setIngestJob] = useState<RagIngestJobResponse | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ingestResult, setIngestResult] = useState<RagIngestResponse | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleIngest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoPath.trim() || ingesting) return;
     setError(null);
     setIngesting(true);
+    setIngestJob(null);
     try {
-      const res = await apiClient.ingestRepo({
+      let currentJob = await apiClient.startIngestJob({
         repo_path: repoPath.trim(),
         repo_id: repoId.trim() || undefined,
         chunk_size: Number(chunkSize) || 1000,
         chunk_overlap: Number(chunkOverlap) || 150,
         replace_existing: replaceExisting,
       });
-      setIngestResult(res);
-      await onStatusChanged();
+      if (!mountedRef.current) return;
+      setIngestJob(currentJob);
+
+      while (currentJob.status === "queued" || currentJob.status === "running") {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        if (!mountedRef.current) return;
+        currentJob = await apiClient.getIngestJob(currentJob.job_id);
+        if (!mountedRef.current) return;
+        setIngestJob(currentJob);
+      }
+
+      if (currentJob.status === "failed") {
+        setError(currentJob.error || "Could not index this folder.");
+      } else if (currentJob.result) {
+        setIngestResult(currentJob.result);
+        await onStatusChanged();
+      }
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(
         err instanceof ApiClientError
           ? `${err.message} (${err.code})`
           : "Could not index this folder.",
       );
     } finally {
-      setIngesting(false);
+      if (mountedRef.current) {
+        setIngesting(false);
+        setIngestJob(null);
+      }
     }
   };
 
@@ -97,13 +132,25 @@ export function RepoManager({ ragStatus, onStatusChanged, onAskRepo }: RepoManag
           </CardHeader>
           <CardContent>
             <form onSubmit={(e) => void handleIngest(e)} className="space-y-3">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">Folder Path</label>
                 <Input
                   value={repoPath}
                   onChange={(e) => setRepoPath(e.target.value)}
-                  placeholder=". or /Users/you/projects/my-app"
+                  placeholder="backend/app or /Users/you/projects/my-app"
                 />
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {PRESET_PATHS.map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() => setRepoPath(preset.value)}
+                      className="rounded-md border border-border/80 bg-background/60 px-2 py-0.5 text-[11px] text-muted-foreground transition hover:border-indigo-400/50 hover:text-foreground cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
@@ -172,7 +219,9 @@ export function RepoManager({ ragStatus, onStatusChanged, onAskRepo }: RepoManag
                 {ingesting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Indexing files...
+                    {ingestJob && ingestJob.total_chunks > 0
+                      ? `Indexing ${ingestJob.chunks_processed}/${ingestJob.total_chunks} sections...`
+                      : "Scanning & indexing files..."}
                   </>
                 ) : (
                   <>

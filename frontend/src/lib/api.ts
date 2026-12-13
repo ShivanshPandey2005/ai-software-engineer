@@ -12,6 +12,7 @@ import type {
   RagAskRequest,
   RagAskResponse,
   RagDeleteResponse,
+  RagIngestJobResponse,
   RagIngestRequest,
   RagIngestResponse,
   RagSearchRequest,
@@ -117,6 +118,12 @@ export const apiClient = {
 
   ingestRepo: (payload: RagIngestRequest): Promise<RagIngestResponse> =>
     requestJson("/api/v1/rag/ingest", { method: "POST", body: JSON.stringify(payload) }),
+
+  startIngestJob: (payload: RagIngestRequest): Promise<RagIngestJobResponse> =>
+    requestJson("/api/v1/rag/ingest/jobs", { method: "POST", body: JSON.stringify(payload) }),
+
+  getIngestJob: (jobId: string): Promise<RagIngestJobResponse> =>
+    requestJson(`/api/v1/rag/ingest/jobs/${encodeURIComponent(jobId)}`, { method: "GET" }),
 
   searchCode: (payload: RagSearchRequest): Promise<RagSearchResponse> =>
     requestJson("/api/v1/rag/search", { method: "POST", body: JSON.stringify(payload) }),

@@ -188,3 +188,18 @@ class RagDeleteResponse(BaseModel):
     success: bool = True
     repo_id: str
     collection_name: str
+
+
+class RagIngestJobResponse(BaseModel):
+    """Background ingestion job state and final result for long-running indexing."""
+
+    success: bool = True
+    job_id: str
+    status: Literal["queued", "running", "completed", "failed"]
+    repo_id: str
+    repo_path: str
+    files_scanned: int = Field(default=0, ge=0)
+    total_chunks: int = Field(default=0, ge=0)
+    chunks_processed: int = Field(default=0, ge=0)
+    result: RagIngestResponse | None = None
+    error: str | None = None
