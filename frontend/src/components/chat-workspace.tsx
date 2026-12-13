@@ -136,10 +136,16 @@ export function ChatWorkspace({ selectedModel }: { selectedModel?: string }) {
     const message = (overrideMessage ?? input).trim();
     if (!message || loading) return;
 
-    const history: ChatHistoryMessage[] = turns.slice(-10).map((t) => ({
-      role: t.role,
-      content: t.content,
-    }));
+    const recentTurns = turns.slice(-6);
+    const boundedHistory: ChatHistoryMessage[] = [];
+    let historyChars = 0;
+    for (let i = recentTurns.length - 1; i >= 0; i -= 1) {
+      const content = recentTurns[i].content.slice(0, 1800);
+      if (boundedHistory.length > 0 && historyChars + content.length > 4200) break;
+      boundedHistory.unshift({ role: recentTurns[i].role, content });
+      historyChars += content.length;
+    }
+    const history = boundedHistory;
 
     const userTurn: ChatTurn = { id: createId("u"), role: "user", content: message };
     const nextTurns = [...turns, userTurn];

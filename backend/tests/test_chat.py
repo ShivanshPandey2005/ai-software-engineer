@@ -265,3 +265,33 @@ def test_chat_openai_compatible_provider_and_sanitized_auth_error() -> None:
     assert recovered.status_code == 200
     assert attempts == 2
     assert recovered.json()["response"] == "Recovered cleanly"
+
+    seen_models: list[str] = []
+
+    def failover_429_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_models.append(body["model"])
+        if body["model"] == "openai/gpt-oss-120b":
+            return httpx.Response(429, headers={"Retry-After": "0.01"}, json={"error": {"message": "Rate limited"}})
+        return httpx.Response(
+            200,
+            json={
+                "model": body["model"],
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "Fallback ok"}}],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 2},
+            },
+        )
+
+    with make_test_client(
+        failover_429_handler,
+        llm_provider="openai_compatible",
+        llm_api_base_url="https://api.groq.com/openai/v1",
+        llm_api_key=secret,
+        llm_model="openai/gpt-oss-120b",
+    ) as client:
+        failover_resp = client.post("/api/v1/chat", json={"message": "Hello"})
+
+    assert failover_resp.status_code == 200
+    assert seen_models == ["openai/gpt-oss-120b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert failover_resp.json()["model"] == "openai/gpt-oss-20b"
+    assert failover_resp.json()["response"] == "Fallback ok"

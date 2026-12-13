@@ -212,7 +212,7 @@ class CodingService:
             f"{req_block}\n\n"
             f"Task:\n{request.prompt}\n\n"
             "Ensure every variable, type, import/header, and helper function is declared before use. "
-            "Return ONE complete fenced code block containing the full runnable code, followed by brief usage/edge-case notes."
+            "Keep the implementation concise and focused without repetition so ONE complete fenced code block is always returned cleanly, followed by brief notes."
         )
         messages = [
             {"role": "system", "content": BASE_SYSTEM_PROMPT},

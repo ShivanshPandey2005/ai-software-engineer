@@ -68,6 +68,7 @@ class OllamaService:
         self._owns_client = client is None
         self._client: httpx.AsyncClient | None = client
         self._semaphore = asyncio.Semaphore(settings.ollama_max_concurrency)
+        self._cached_cloud_models: list[str] = []
 
     async def startup(self) -> None:
         """Create the reusable HTTPX AsyncClient when not externally injected."""
@@ -280,6 +281,7 @@ class OllamaService:
         if available and target_model in chat_models:
             chat_models.remove(target_model)
             chat_models.insert(0, target_model)
+        self._cached_cloud_models = list(chat_models)
 
         detail = None if available else f"Model '{target_model}' not found on configured cloud LLM endpoint."
         return OllamaHealthResult(
@@ -431,19 +433,32 @@ class OllamaService:
         client = self._get_client()
         chosen_temp = self._settings.ollama_temperature if temperature is None else temperature
         chosen_model = model or self._settings.active_model
+        active_model = chosen_model
         request_body: dict[str, Any] = {
-            "model": chosen_model,
+            "model": active_model,
             "messages": messages,
             "temperature": chosen_temp,
             "max_tokens": min(self._settings.ollama_num_predict, 1536),
             "stream": False,
         }
+        if "api.groq.com" in self._settings.active_base_url:
+            request_body["frequency_penalty"] = 0.2
         completions_url = f"{self._settings.active_base_url}/chat/completions"
+
+        # Candidate fallback models if primary model stays rate-limited across retries
+        fallback_candidates: list[str] = []
+        if "api.groq.com" in self._settings.active_base_url:
+            for m in ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", *self._cached_cloud_models):
+                if m != chosen_model and "allam" not in m.lower() and m not in fallback_candidates:
+                    fallback_candidates.append(m)
+        fallback_iter = iter(fallback_candidates)
 
         async with self._semaphore:
             started = time.perf_counter()
             response: httpx.Response | None = None
-            for attempt in range(3):
+            max_attempts = 2 + min(len(fallback_candidates), 2)
+            for attempt in range(max_attempts):
+                request_body["model"] = active_model
                 try:
                     response = await client.post(
                         completions_url,
@@ -454,7 +469,7 @@ class OllamaService:
                     logger.error("Cloud LLM chat request timed out after %ss", self._settings.ollama_timeout_seconds)
                     raise OllamaTimeoutError(
                         message=f"Cloud LLM timed out after {self._settings.ollama_timeout_seconds}s.",
-                        details={"model": chosen_model},
+                        details={"model": active_model},
                     ) from exc
                 except (httpx.ConnectError, httpx.NetworkError) as exc:
                     logger.error("Cloud LLM unavailable at %s: %s", self._settings.active_base_url, exc)
@@ -469,23 +484,36 @@ class OllamaService:
                         details={"error_type": type(exc).__name__},
                     ) from exc
 
-                if response.status_code != 429 or attempt == 2:
+                if response.status_code != 429 or attempt == max_attempts - 1:
                     break
+
+                if attempt >= 1:
+                    next_fallback = next(fallback_iter, None)
+                    if next_fallback is not None:
+                        logger.warning(
+                            "Cloud LLM HTTP 429 persisted on %s; failing over to %s",
+                            active_model,
+                            next_fallback,
+                        )
+                        active_model = next_fallback
+                        continue
 
                 retry_after_raw = response.headers.get("retry-after", "")
                 try:
                     wait_seconds = float(retry_after_raw)
                 except ValueError:
                     wait_seconds = 1.5 * (attempt + 1)
-                wait_seconds = max(0.01, min(wait_seconds, 8.0))
+                wait_seconds = max(0.01, min(wait_seconds, 4.0))
                 logger.warning(
-                    "Cloud LLM rate limit HTTP 429 on model %s; retrying in %.2fs (attempt %d/3)",
-                    chosen_model,
+                    "Cloud LLM rate limit HTTP 429 on model %s; retrying in %.2fs (attempt %d/%d)",
+                    active_model,
                     wait_seconds,
                     attempt + 1,
+                    max_attempts,
                 )
                 await asyncio.sleep(wait_seconds)
             assert response is not None
+            chosen_model = active_model
             latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
         if response.status_code in (401, 403):
