@@ -111,10 +111,25 @@ class RagService:
                 seen_hashes.add(chunk.content_hash)
                 unique_chunks.append(chunk)
 
+        logger.info(
+            "RAG ingest scan finished for repo=%s: files=%d chunks=%d duplicates=%d",
+            repo_id,
+            len(ingestion.files),
+            len(unique_chunks),
+            duplicate_chunks,
+        )
+
         verified_dim = self._embedder.verify_dimension()
         if unique_chunks:
+            embed_started = time.perf_counter()
             texts = [_format_embedding_input(chunk) for chunk in unique_chunks]
             vectors = self._embedder.embed_texts(texts)
+            logger.info(
+                "RAG embedded %d chunks for repo=%s in %.2fs",
+                len(unique_chunks),
+                repo_id,
+                time.perf_counter() - embed_started,
+            )
         else:
             vectors = []
 
@@ -126,6 +141,7 @@ class RagService:
             replace_existing=replace_existing,
         )
         duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        logger.info("RAG ingest complete for repo=%s: stored=%d elapsed_ms=%.2f", repo_id, stored_count, duration_ms)
 
         return RagIngestResponse(
             repo_id=repo_id,

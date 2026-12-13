@@ -318,6 +318,7 @@ class OllamaService:
                 "temperature": chosen_temp,
                 "num_ctx": self._settings.ollama_num_ctx,
                 "num_predict": self._settings.ollama_num_predict,
+                "repeat_penalty": 1.08,
             },
         }
 

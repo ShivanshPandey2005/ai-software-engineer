@@ -244,6 +244,21 @@ def test_fastembed_service_runtime_dim_and_error_handling() -> None:
             svc.embed_texts(["   "])
         assert empty_exc.value.status_code == 422
 
+    captured_threads: list[int | None] = []
+
+    class ThreadAwareTextEmbedding:
+        def __init__(self, model_name: str, threads: int | None = None) -> None:
+            captured_threads.append(threads)
+            self.model_name = model_name
+
+        def embed(self, texts: list[str], batch_size: int = 16):
+            return [FakeVector([0.2] * 128) for _ in texts]
+
+    with patch.dict(sys.modules, {"fastembed": SimpleNamespace(TextEmbedding=ThreadAwareTextEmbedding)}):
+        threaded_svc = FastEmbedService(model_name="sentence-transformers/all-MiniLM-L6-v2", threads=1)
+        assert threaded_svc.verify_dimension() == 128
+        assert captured_threads == [1]
+
 
 def test_qdrant_embedded_persistence_and_dimension_mismatch(tmp_path: Path) -> None:
     store_path = tmp_path / "persistent_qdrant"

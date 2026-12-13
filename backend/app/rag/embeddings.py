@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+import os
+import time
 from typing import Protocol
 
 from backend.app.core.exceptions import AppError
@@ -26,19 +29,28 @@ class EmbeddingProvider(Protocol):
 class FastEmbedService:
     """Lazy-initialized local FastEmbed encoder tuned for 8 GB Apple Silicon RAM."""
 
-    def __init__(self, model_name: str, batch_size: int = 16) -> None:
+    def __init__(self, model_name: str, batch_size: int = 16, threads: int = 1) -> None:
         self.model_name = model_name
         self.batch_size = batch_size
+        self.threads = max(1, threads)
         self._model = None
         self._verified_dim: int | None = None
 
     def _get_model(self):
         if self._model is None:
             try:
+                os.environ.setdefault("OMP_NUM_THREADS", str(self.threads))
+                os.environ.setdefault("ORT_NUM_THREADS", str(self.threads))
                 from fastembed import TextEmbedding
 
-                logger.info("Loading FastEmbed model '%s'...", self.model_name)
-                self._model = TextEmbedding(model_name=self.model_name)
+                started = time.perf_counter()
+                logger.info("Loading FastEmbed model '%s' (threads=%s)...", self.model_name, self.threads)
+                sig = inspect.signature(TextEmbedding)
+                if "threads" in sig.parameters:
+                    self._model = TextEmbedding(model_name=self.model_name, threads=self.threads)
+                else:
+                    self._model = TextEmbedding(model_name=self.model_name)
+                logger.info("Loaded FastEmbed model '%s' in %.2fs", self.model_name, time.perf_counter() - started)
             except Exception as exc:
                 raise AppError(
                     status_code=503,
